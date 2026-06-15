@@ -1,0 +1,29 @@
+# Secrets — never commit
+.env
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+
+# Virtual environment
+venv/
+.venv/
+
+# Runtime / generated data
+data/live_state.json
+data/market_closed_cache.json
+data/ml_model.pkl
+logs/
+
+# Database (trade history — keep locally, restore from backup)
+data/trade_journal.db
+
+# IDE
+.idea/
+.vscode/
+*.swp

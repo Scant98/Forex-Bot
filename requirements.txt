@@ -1,0 +1,16 @@
+MetaTrader5>=5.0.45
+pandas>=2.0.0
+numpy>=1.24.0
+pandas-ta>=0.3.14b
+scipy>=1.11.0   # Linux only — not installed in Wine (triggers ucrtbase.dll.crealf crash)
+python-dotenv>=1.0.0
+loguru>=0.7.0
+schedule>=1.2.0
+requests>=2.31.0
+matplotlib>=3.8.0
+fastapi>=0.111.0
+uvicorn>=0.29.0
+vaderSentiment>=3.3.2
+feedparser>=6.0.10
+beautifulsoup4>=4.12.0
+scikit-learn>=1.4.0
