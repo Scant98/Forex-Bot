@@ -31,6 +31,7 @@ from execution.position_manager import (
     already_in_trade, count_open_trades,
     check_daily_loss_limit, check_daily_profit_target, manage_open_positions,
 )
+from execution.quick_dump import run_quick_dump_cycle, quick_dump_has_open_positions
 from strategies.confluence import score_setup
 from config.settings import (
     SYMBOLS, HTF, MTF, LTF, LOOKBACK, MAX_OPEN_TRADES, BOT_MAGIC,
@@ -258,28 +259,62 @@ def run() -> None:
 
     try:
         while _running:
-            manage_open_positions()
-
             # ── Read trading mode ─────────────────────────────────────────────
-            current_mode = get_mode()
-            is_scalping  = current_mode == "scalping"
+            current_mode  = get_mode()
+            is_scalping   = current_mode == "scalping"
+            is_trail      = current_mode == "trail"
+            is_quick_dump = current_mode == "quick_dump"
 
-            htf = SCALPING_HTF if is_scalping else HTF
-            mtf = SCALPING_MTF if is_scalping else MTF
-            ltf = SCALPING_LTF if is_scalping else LTF
-            cycle_mins  = SCALPING_CYCLE_MINUTES if is_scalping else 15
+            manage_open_positions(
+                trail_mode=is_trail,
+                quick_dump_mode=is_quick_dump,
+            )
+
+            # ── Quick Dump mode: separate fast cycle, skip normal analysis ────
+            if is_quick_dump:
+                if check_daily_loss_limit():
+                    logger.warning("[QD] Daily loss limit — pausing quick dump")
+                elif check_daily_profit_target():
+                    logger.info("[QD] Daily profit target reached — pausing quick dump")
+                elif not quick_dump_has_open_positions():
+                    run_quick_dump_cycle()
+                else:
+                    logger.debug("[QD] Positions still open — waiting for close")
+                try:
+                    write_live_state(
+                        account            = get_account_info(),
+                        open_positions     = get_open_positions(magic=BOT_MAGIC),
+                        signal_scores      = {},
+                        regime             = "normal",
+                        in_kill_zone       = False,
+                        session_name       = "Quick Dump",
+                        consecutive_losses = 0,
+                        paused             = False,
+                        mode               = current_mode,
+                        symbol_cooldowns   = {},
+                    )
+                except Exception:
+                    pass
+                time.sleep(30)
+                continue
+
+            htf = SCALPING_HTF if (is_scalping or is_trail) else HTF
+            mtf = SCALPING_MTF if (is_scalping or is_trail) else MTF
+            ltf = SCALPING_LTF if (is_scalping or is_trail) else LTF
+            cycle_mins  = SCALPING_CYCLE_MINUTES if (is_scalping or is_trail) else 15
             # Adaptive confluence min applies to scalping too: SCALPING base + win-rate delta.
             # This raises the bar during drawdown (e.g. 5→7 at 43% win rate) and resets
             # when performance recovers.
-            if is_scalping:
+            if is_scalping or is_trail:
                 from learning import trade_journal as _tj_main
                 _wr = _tj_main.get_overall_stats().get("win_rate", 0.5)
                 min_thresh = adaptive_cfg.get_scalping_confluence_min(_wr)
             else:
                 min_thresh = None
 
-            if is_scalping:
-                logger.debug(f"[MODE] Scalping — TF={htf}/{mtf}/{ltf} min={min_thresh} cycle={cycle_mins}m")
+            if is_scalping or is_trail:
+                _mode_tag = "Trail" if is_trail else "Scalping"
+                logger.debug(f"[MODE] {_mode_tag} — TF={htf}/{mtf}/{ltf} min={min_thresh} cycle={cycle_mins}m")
 
             # ── Learning cycle ────────────────────────────────────────────────
             try:
@@ -292,8 +327,8 @@ def run() -> None:
             from learning import trade_journal as _j
             consecutive_losses = _j.get_consecutive_losses()
 
-            # Per-symbol cooldown in scalping — pause symbols with N consecutive SLs
-            if is_scalping:
+            # Per-symbol cooldown in scalping/trail — pause symbols with N consecutive SLs
+            if is_scalping or is_trail:
                 for _sym in SYMBOLS:
                     if _symbol_cooldown_until.get(_sym, 0) > time.time():
                         continue  # already cooling
@@ -310,17 +345,17 @@ def run() -> None:
             session   = get_active_session()
             paused    = adaptive_cfg.is_paused(consecutive_losses)
 
-            # In scalping mode: all symbols are always-on (no kill zone gate)
-            if is_scalping:
+            # Scalping/trail: all symbols always-on (no kill zone gate)
+            if is_scalping or is_trail:
                 always_on_symbols = list(SYMBOLS)
                 kz_symbols        = []
             else:
                 always_on_symbols = [s for s in SYMBOLS if s in _ALWAYS_ON]
                 kz_symbols        = [s for s in SYMBOLS if s not in _ALWAYS_ON]
 
-            max_trades      = SCALPING_MAX_OPEN_TRADES if is_scalping else MAX_OPEN_TRADES
-            allow_multi     = is_scalping  # scalping: stack multiple entries per symbol
-            max_per_symbol  = SCALPING_MAX_PER_SYMBOL if is_scalping else 1
+            max_trades      = SCALPING_MAX_OPEN_TRADES if (is_scalping or is_trail) else MAX_OPEN_TRADES
+            allow_multi     = is_scalping or is_trail
+            max_per_symbol  = SCALPING_MAX_PER_SYMBOL if (is_scalping or is_trail) else 1
 
             if check_daily_loss_limit():
                 logger.warning("Daily loss limit reached — skipping new trades")
@@ -330,7 +365,7 @@ def run() -> None:
                 logger.info(f"Max open trades ({max_trades}) reached")
             else:
                 symbols_to_run = always_on_symbols[:]
-                if not is_scalping:
+                if not (is_scalping or is_trail):
                     if in_kz:
                         symbols_to_run += kz_symbols
                     elif kz_symbols:
@@ -373,7 +408,7 @@ def run() -> None:
                                 skip_news=False,
                                 allow_multiple=allow_multi,
                                 max_per_symbol=max_per_symbol,
-                                scalping_mode=is_scalping,
+                                scalping_mode=is_scalping or is_trail,
                             )
                             signal_scores[symbol] = sym_scores
                         except Exception as e:

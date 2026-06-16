@@ -63,6 +63,24 @@ DAILY_PROFIT_TARGET_PCT         = 3.0    # stop new trades once daily profit ≥
 # Partial take-profit: close this fraction of the position at 1R profit
 PARTIAL_CLOSE_RATIO = 0.5
 
+# ── Trail (protected scalping) mode ─────────────────────────────────────────
+# Same entry signals as scalping but SL trails much earlier to protect gains.
+TRAIL_BREAKEVEN_R  = 0.5    # move SL to breakeven at 0.5R profit (scalping uses 1.0R)
+TRAIL_START_R      = 0.3    # begin trailing SL at 0.3R profit
+TRAIL_STEP_R       = 0.25   # trail SL this many R-multiples behind price
+
+# ── Quick Dump mode (Gold flash scalping) ────────────────────────────────────
+# Opens a batch of micro-lot XAUUSD positions on M1 momentum.
+# Fixed TP/SL in pips; closes and immediately reopens on next signal.
+QUICK_DUMP_SYMBOL        = "XAUUSD.ecn"
+QUICK_DUMP_TP_PIPS       = 15       # take-profit distance in pips
+QUICK_DUMP_SL_PIPS       = 10       # stop-loss distance in pips
+QUICK_DUMP_POSITIONS     = 3        # how many simultaneous micro-lot orders per batch
+QUICK_DUMP_CYCLE_SECS    = 30       # analysis cycle in seconds
+QUICK_DUMP_MAX_SPREAD_PIPS = 4      # skip batch if spread exceeds this (too expensive)
+QUICK_DUMP_MOMENTUM_BARS   = 5      # candles used for direction detection
+QUICK_DUMP_MOMENTUM_MIN    = 4      # minimum same-direction candles required out of 5
+
 # Scalping EMA ribbon (M5 confirmation)
 EMA_SCALP_FAST = 9
 EMA_SCALP_SLOW = 21

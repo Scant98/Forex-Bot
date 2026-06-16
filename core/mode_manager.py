@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 
 MODE_PATH = Path(__file__).parent.parent / "data" / "trading_mode.json"
-VALID_MODES = {"normal", "scalping"}
+VALID_MODES = {"normal", "scalping", "trail", "quick_dump"}
 
 
 def get_mode() -> str:

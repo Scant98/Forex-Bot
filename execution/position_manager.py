@@ -6,7 +6,11 @@ from core.mt5_connector import (
 )
 from utils.notifications import notify_trade_close
 from utils.logger import logger
-from config.settings import BOT_MAGIC, MAX_DAILY_LOSS_PCT, PARTIAL_CLOSE_RATIO, SCALPING_TIMEOUT_HOURS, DAILY_PROFIT_TARGET_PCT
+from config.settings import (
+    BOT_MAGIC, MAX_DAILY_LOSS_PCT, PARTIAL_CLOSE_RATIO,
+    SCALPING_TIMEOUT_HOURS, DAILY_PROFIT_TARGET_PCT,
+    TRAIL_BREAKEVEN_R, TRAIL_START_R, TRAIL_STEP_R,
+)
 
 # Remembers original SL distance (1R) per ticket so the trail always
 # uses entry-based R — not the post-trail SL which shrinks toward zero.
@@ -79,14 +83,20 @@ def check_daily_profit_target() -> bool:
     return False
 
 
-def manage_open_positions() -> None:
+def manage_open_positions(trail_mode: bool = False, quick_dump_mode: bool = False) -> None:
     """
     Trailing stop / breakeven manager — runs every cycle.
 
-    Rules (applied in order):
-      1. Once profit ≥ 1R (SL distance), move SL to breakeven + tiny buffer.
-      2. Once profit ≥ 1.5R, trail SL 0.5R behind current price so gains are locked.
-    This turns winners into risk-free trades and prevents full reversals from profit.
+    Scalping (default):
+      1. Partial close at 1R; SL → breakeven.
+      2. Trail SL 0.5R behind price once ≥ 1.5R in profit.
+
+    Trail mode (trail_mode=True — earlier protection):
+      1. SL → breakeven at TRAIL_BREAKEVEN_R (0.5R).
+      2. Start trailing at TRAIL_START_R (0.3R), step = TRAIL_STEP_R (0.25R).
+
+    Quick dump (quick_dump_mode=True):
+      Skip trailing entirely — fixed TP/SL in MT5 handle exit.
     """
     positions    = get_open_positions(magic=BOT_MAGIC)
     open_tickets = {pos["ticket"] for pos in positions}
@@ -96,6 +106,15 @@ def manage_open_positions() -> None:
         if t not in open_tickets:
             del _initial_sl_dist[t]
     _partial_closed.intersection_update(open_tickets)
+
+    # Quick dump uses fixed MT5 TP/SL on each order — no trailing needed
+    if quick_dump_mode:
+        return
+
+    # Select thresholds based on mode
+    be_r      = TRAIL_BREAKEVEN_R if trail_mode else 1.0
+    start_r   = TRAIL_START_R     if trail_mode else 1.5
+    step_r    = TRAIL_STEP_R      if trail_mode else 0.5
 
     _timeout_secs = SCALPING_TIMEOUT_HOURS * 3600
 
@@ -191,8 +210,8 @@ def manage_open_positions() -> None:
                         f"(excursion={price_excursion:.5f} 1R={sl_dist:.5f})"
                     )
 
-        # Step 1 — move to breakeven once 1R in profit
-        if price_excursion >= sl_dist:
+        # Step 1 — move to breakeven (threshold controlled by mode)
+        if price_excursion >= sl_dist * be_r:
             be_sl = (open_price + sl_dist * 0.05) if direction == "BUY" \
                     else (open_price - sl_dist * 0.05)
             if direction == "BUY"  and be_sl > new_sl:
@@ -200,10 +219,10 @@ def manage_open_positions() -> None:
             elif direction == "SELL" and be_sl < new_sl:
                 new_sl = be_sl
 
-        # Step 2 — trail at 0.5R intervals once past 1.5R
-        if price_excursion >= sl_dist * 1.5:
-            trail_sl = (current_price - sl_dist * 0.5) if direction == "BUY" \
-                       else (current_price + sl_dist * 0.5)
+        # Step 2 — trail SL (threshold and step controlled by mode)
+        if price_excursion >= sl_dist * start_r:
+            trail_sl = (current_price - sl_dist * step_r) if direction == "BUY" \
+                       else (current_price + sl_dist * step_r)
             if direction == "BUY"  and trail_sl > new_sl:
                 new_sl = trail_sl
             elif direction == "SELL" and trail_sl < new_sl:
