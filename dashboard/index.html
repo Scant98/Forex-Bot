@@ -73,8 +73,10 @@ header {
   letter-spacing: .5px; text-transform: uppercase;
   padding: 5px 12px; color: var(--muted); transition: all .15s;
 }
-.mode-btn.active.normal   { background: var(--blue);   color: #fff; }
-.mode-btn.active.scalping { background: var(--amber);  color: #000; }
+.mode-btn.active.normal     { background: var(--blue);   color: #fff; }
+.mode-btn.active.scalping   { background: var(--amber);  color: #000; }
+.mode-btn.active.trail      { background: #3fb950;       color: #000; }
+.mode-btn.active.quick_dump { background: #f85149;       color: #fff; }
 .mode-btn:not(.active):hover { color: var(--text); background: rgba(255,255,255,.05); }
 .status-badge {
   display: flex; align-items: center; gap: 6px;
@@ -303,6 +305,8 @@ footer span { display: flex; align-items: center; gap: 5px; }
   <div class="mode-toggle" title="Switch trading mode">
     <button class="mode-btn normal active" id="mode-btn-normal" onclick="switchMode('normal')">Normal</button>
     <button class="mode-btn scalping" id="mode-btn-scalping" onclick="switchMode('scalping')">⚡ Scalping</button>
+    <button class="mode-btn trail" id="mode-btn-trail" onclick="switchMode('trail')">🛡 Trail</button>
+    <button class="mode-btn quick_dump" id="mode-btn-quick_dump" onclick="switchMode('quick_dump')">🔥 Quick Dump</button>
   </div>
   <div class="clock" id="clock"></div>
 </header>
@@ -310,11 +314,11 @@ footer span { display: flex; align-items: center; gap: 5px; }
 <main>
 
   <!-- ── Mode banner ───────────────────────────────────── -->
-  <div id="mode-banner" style="display:none; align-items:center; gap:12px; background:rgba(227,179,65,.08); border:1px solid var(--amber); border-radius:10px; padding:10px 20px;">
-    <span style="font-size:18px">⚡</span>
+  <div id="mode-banner" style="display:none; align-items:center; gap:12px; border-radius:10px; padding:10px 20px;">
+    <span id="mode-banner-icon" style="font-size:18px">⚡</span>
     <div>
-      <div style="font-weight:700; color:var(--amber); font-size:13px; letter-spacing:.3px">SCALPING MODE ACTIVE</div>
-      <div style="font-size:11px; color:var(--muted); margin-top:2px">Timeframes: M15 / M5 / M1 &nbsp;·&nbsp; Confluence ≥5 &nbsp;·&nbsp; 1-min cycles &nbsp;·&nbsp; Session: 07:00–22:00 UTC &nbsp;·&nbsp; Spread gate active</div>
+      <div id="mode-banner-title" style="font-weight:700; font-size:13px; letter-spacing:.3px"></div>
+      <div id="mode-banner-desc"  style="font-size:11px; color:var(--muted); margin-top:2px"></div>
     </div>
   </div>
 
@@ -969,12 +973,40 @@ function switchMode(mode) {
   .catch(() => {});
 }
 
+const MODE_META = {
+  normal:     { icon: '',   color: 'var(--blue)',  bg: 'rgba(88,166,255,.08)',   border: 'var(--blue)',
+                title: '',  desc: '' },
+  scalping:   { icon: '⚡', color: 'var(--amber)', bg: 'rgba(227,179,65,.08)',   border: 'var(--amber)',
+                title: 'SCALPING MODE ACTIVE',
+                desc:  'Timeframes: M15/M5/M1 · Confluence ≥5 · 1-min cycles · Session 07:00–22:00 UTC · Spread gate active' },
+  trail:      { icon: '🛡', color: '#3fb950',      bg: 'rgba(63,185,80,.08)',    border: '#3fb950',
+                title: 'TRAIL MODE ACTIVE',
+                desc:  'Same entries as scalping · SL → breakeven at 0.5R · Trailing starts at 0.3R · Every gain is protected' },
+  quick_dump: { icon: '🔥', color: '#f85149',      bg: 'rgba(248,81,73,.08)',    border: '#f85149',
+                title: 'QUICK DUMP MODE ACTIVE',
+                desc:  'XAUUSD only · M1 momentum · 3 micro-lot batch · TP=15 pips / SL=10 pips · 30-sec cycle · Spread gate ≤4 pips' },
+};
+
 function applyMode(mode) {
   currentMode = mode;
-  const isScalping = mode === 'scalping';
-  el('mode-btn-normal').className   = 'mode-btn normal'   + (isScalping ? '' : ' active');
-  el('mode-btn-scalping').className = 'mode-btn scalping' + (isScalping ? ' active' : '');
-  el('mode-banner').style.display   = isScalping ? 'flex' : 'none';
+  const modes = ['normal','scalping','trail','quick_dump'];
+  modes.forEach(m => {
+    const btn = el('mode-btn-' + m);
+    if (btn) btn.className = 'mode-btn ' + m + (m === mode ? ' active' : '');
+  });
+  const meta   = MODE_META[mode] || MODE_META.normal;
+  const banner = el('mode-banner');
+  if (mode === 'normal') {
+    banner.style.display = 'none';
+  } else {
+    banner.style.display       = 'flex';
+    banner.style.background    = meta.bg;
+    banner.style.border        = '1px solid ' + meta.border;
+    el('mode-banner-icon').textContent  = meta.icon;
+    el('mode-banner-title').textContent = meta.title;
+    el('mode-banner-title').style.color = meta.color;
+    el('mode-banner-desc').textContent  = meta.desc;
+  }
 }
 
 // Sync mode from live state on each update
