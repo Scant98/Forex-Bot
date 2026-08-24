@@ -1,5 +1,7 @@
 # Secrets — never commit
 .env
+.env.*
+!.env.example
 
 # Python
 __pycache__/
@@ -18,10 +20,16 @@ venv/
 data/live_state.json
 data/market_closed_cache.json
 data/ml_model.pkl
+data/ml_count.json
+data/historical/
 logs/
 
 # Database (trade history — keep locally, restore from backup)
 data/trade_journal.db
+data/trade_journal.db.bak-*
+
+# Unrelated local tool artifacts
+.playwright-mcp/
 
 # IDE
 .idea/

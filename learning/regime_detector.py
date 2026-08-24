@@ -74,11 +74,18 @@ REGIME_SIZE_MULT: dict[str, float] = {
 }
 
 
-def detect_regime(mtf_df: pd.DataFrame) -> str:
+def detect_regime(mtf_df: pd.DataFrame, symbol: str | None = None) -> str:
     """
     Detect market regime from MTF (H1) OHLCV data.
     Uses ADX and ATR percentile.
     Returns one of: 'trending', 'ranging', 'volatile', 'normal'
+
+    When USE_HISTORICAL_BASELINES is on and a long-run ATR baseline exists
+    for `symbol` (see backtesting/build_baselines.py), the 80th-percentile
+    volatility threshold is raised to the greater of the in-window value and
+    the 5yr baseline — never lowered — making "volatile" classification more
+    conservative, never looser, and falling back to current behavior exactly
+    if the flag is off or no baseline exists for this symbol.
     """
     if len(mtf_df) < 30:
         return "normal"
@@ -92,6 +99,13 @@ def detect_regime(mtf_df: pd.DataFrame) -> str:
         atr = tr.ewm(span=14, adjust=False).mean()
         current_atr = atr.iloc[-1]
         atr_80th    = atr.quantile(0.80)
+
+        from config.settings import USE_HISTORICAL_BASELINES
+        if USE_HISTORICAL_BASELINES and symbol:
+            from learning.historical_baselines import get_atr_percentile_threshold
+            baseline_p80 = get_atr_percentile_threshold(symbol, "p80")
+            if baseline_p80 is not None:
+                atr_80th = max(atr_80th, baseline_p80)
         if current_atr > atr_80th:
             return "volatile"
     except Exception:

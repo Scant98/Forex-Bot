@@ -272,15 +272,18 @@ def get_closed_deals(magic: int, lookback_hours: int = 1) -> list[dict]:
             continue
         seen_positions.add(d.position_id)
 
-        # Outcome from deal comment (MT5 populates this as "sl", "tp", etc.)
+        # Outcome from actual P&L first — a trailing stop that moved into
+        # profit still shows "sl" in the MT5 deal comment (it's technically a
+        # stop order), so comment text alone mislabels profitable trail-outs
+        # as losses. P&L sign is the ground truth for win/loss.
         comment_lower = (d.comment or "").lower()
-        if "sl" in comment_lower or "stop loss" in comment_lower:
+        if d.profit > 0:
+            outcome = "TP"
+        elif d.profit < 0:
             outcome = "SL"
         elif "tp" in comment_lower or "take profit" in comment_lower:
             outcome = "TP"
-        elif d.profit > 0:
-            outcome = "TP"
-        elif d.profit < 0:
+        elif "sl" in comment_lower or "stop loss" in comment_lower:
             outcome = "SL"
         else:
             outcome = "MANUAL"

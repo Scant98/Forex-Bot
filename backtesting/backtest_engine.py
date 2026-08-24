@@ -12,10 +12,11 @@ import MetaTrader5 as mt5
 import pandas as pd
 from datetime import datetime, timezone
 from utils.logger import logger
+import config.settings as settings
 from config.settings import (
     HTF, MTF, LTF, LOOKBACK, MIN_RR_RATIO,
 )
-from backtesting.data_loader   import load_from_mt5, slice_to_time
+from backtesting.data_loader   import load_history, slice_to_time
 from backtesting.trade_simulator import BacktestTrade, resolve_trade
 from backtesting.metrics       import compute_metrics
 from backtesting.report        import print_report, save_trades_csv, save_equity_curve_csv, plot_equity_curve
@@ -45,13 +46,22 @@ def run_backtest(
     output_dir: str = "results",
     digits: int = 5,
     show: bool = False,
+    prefer_cache: bool = True,
+    use_baselines: bool = False,
 ) -> dict:
     logger.info(f"Backtest {symbol} | {date_from.date()} → {date_to.date()}")
 
+    # Toggle the same flag the live bot reads from .env, so this backtest run
+    # exercises the exact additive baseline code path in check_volume_spike()
+    # (see strategies/indicators.py) without needing USE_HISTORICAL_BASELINES
+    # set in the environment. All symbols in one CLI invocation share this
+    # setting — that matches the intended A/B usage (one full run per flag value).
+    settings.USE_HISTORICAL_BASELINES = use_baselines
+
     # ── Load raw data ─────────────────────────────────────────────────────────
-    htf_all = load_from_mt5(symbol, HTF, date_from, date_to)
-    mtf_all = load_from_mt5(symbol, MTF, date_from, date_to)
-    ltf_all = load_from_mt5(symbol, LTF, date_from, date_to)
+    htf_all = load_history(symbol, HTF, date_from, date_to, prefer_cache=prefer_cache)
+    mtf_all = load_history(symbol, MTF, date_from, date_to, prefer_cache=prefer_cache)
+    ltf_all = load_history(symbol, LTF, date_from, date_to, prefer_cache=prefer_cache)
 
     if ltf_all.empty:
         logger.error(f"No LTF data for {symbol}")

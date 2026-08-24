@@ -1,15 +1,16 @@
 """
 Quick Dump Mode — Gold (XAUUSD) Flash Scalping.
 
-Opens a batch of micro-lot positions on M1 momentum. Each order carries a
-fixed pip TP and SL set directly in MT5, so positions auto-close without
-needing a trailing manager. When all positions from a batch have closed
-the next cycle immediately evaluates for a new batch.
+Opens a batch of micro-lot positions on M1 momentum aligned with M5 trend.
+Each order carries a fixed pip TP and SL set directly in MT5, so positions
+auto-close without needing a trailing manager. When all positions from a
+batch have closed the next cycle immediately evaluates for a new batch.
 
 Entry filter:
+  - M5 trend: EMA20 slope determines allowed direction (only trade with trend)
   - Last QUICK_DUMP_MOMENTUM_BARS M1 candles: require QUICK_DUMP_MOMENTUM_MIN
     same-direction candles (e.g. 4 of 5 bullish → BUY)
-  - EMA9 slope must agree with candle direction
+  - Momentum direction must agree with M5 EMA20 slope
   - Spread must be ≤ QUICK_DUMP_MAX_SPREAD_PIPS
   - Daily loss / profit limits respected
 """
@@ -25,53 +26,53 @@ from config.settings import (
 from core.mt5_connector import (
     get_candles, get_symbol_info, get_account_info,
     place_order, get_open_positions,
-    TIMEFRAME_M1,
 )
 
 
 def _pip_size(sym_info: dict) -> float:
     digits = sym_info.get("digits", 2)
     point  = sym_info.get("point", 0.01)
-    return point * (10 if digits in (4, 5) else 1)
+    return point * (10 if digits in (2, 4, 5) else 1)
+
+
+def _m5_trend(sym: str) -> str | None:
+    """
+    Returns 'BUY', 'SELL', or None based on M5 EMA20 slope.
+    Only trade in the direction the M5 trend is pointing.
+    """
+    candles = get_candles(sym, "M5", 30)
+    if candles is None or len(candles) < 22:
+        return None
+    ema20 = candles["close"].ewm(span=20, adjust=False).mean()
+    if ema20.iloc[-1] > ema20.iloc[-3]:
+        return "BUY"
+    elif ema20.iloc[-1] < ema20.iloc[-3]:
+        return "SELL"
+    return None
 
 
 def _detect_direction(candles: pd.DataFrame) -> str | None:
     """
-    Returns 'BUY', 'SELL', or None if momentum is unclear.
-    Uses last QUICK_DUMP_MOMENTUM_BARS candles:
-      - counts bullish (close > open) vs bearish (close < open)
-      - requires QUICK_DUMP_MOMENTUM_MIN same-direction candles
-      - EMA9 slope must confirm direction
+    Returns 'BUY', 'SELL', or None.
+    Requires QUICK_DUMP_MOMENTUM_MIN same-direction candles out of the last
+    QUICK_DUMP_MOMENTUM_BARS M1 candles.
     """
-    if len(candles) < QUICK_DUMP_MOMENTUM_BARS + 9:
+    if len(candles) < QUICK_DUMP_MOMENTUM_BARS:
         return None
-
-    recent = candles.tail(QUICK_DUMP_MOMENTUM_BARS)
+    recent  = candles.tail(QUICK_DUMP_MOMENTUM_BARS)
     bullish = int((recent["close"] > recent["open"]).sum())
     bearish = int((recent["close"] < recent["open"]).sum())
-
     if bullish >= QUICK_DUMP_MOMENTUM_MIN:
-        candle_dir = "BUY"
-    elif bearish >= QUICK_DUMP_MOMENTUM_MIN:
-        candle_dir = "SELL"
-    else:
-        return None
-
-    # EMA9 slope confirmation
-    ema9 = candles["close"].ewm(span=9, adjust=False).mean()
-    ema_rising = ema9.iloc[-1] > ema9.iloc[-2]
-    if candle_dir == "BUY"  and not ema_rising:
-        return None
-    if candle_dir == "SELL" and ema_rising:
-        return None
-
-    return candle_dir
+        return "BUY"
+    if bearish >= QUICK_DUMP_MOMENTUM_MIN:
+        return "SELL"
+    return None
 
 
 def run_quick_dump_cycle() -> bool:
     """
-    Evaluate XAUUSD.ecn on M1, open a batch of micro-lot orders if momentum
-    is clear. Returns True if a batch was opened.
+    Evaluate XAUUSD.ecn on M1 aligned with M5 trend, open a batch of
+    micro-lot orders if momentum is clear. Returns True if a batch was opened.
     """
     sym  = QUICK_DUMP_SYMBOL
     info = get_symbol_info(sym)
@@ -92,15 +93,25 @@ def run_quick_dump_cycle() -> bool:
         logger.info(f"[QD] Spread too wide ({spread_pips:.1f} pips > {QUICK_DUMP_MAX_SPREAD_PIPS}) — skipping")
         return False
 
-    # Get M1 candles and detect direction
-    candles = get_candles(sym, TIMEFRAME_M1, QUICK_DUMP_MOMENTUM_BARS + 15)
-    if candles.empty:
-        logger.warning(f"[QD] No candle data for {sym}")
+    # M5 trend filter — only trade with the trend
+    trend = _m5_trend(sym)
+    if trend is None:
+        logger.debug("[QD] M5 trend unclear — skipping")
+        return False
+
+    # M1 momentum must agree with M5 trend
+    candles = get_candles(sym, "M1", QUICK_DUMP_MOMENTUM_BARS + 5)
+    if candles is None or candles.empty:
+        logger.warning(f"[QD] No M1 candle data for {sym}")
         return False
 
     direction = _detect_direction(candles)
     if not direction:
-        logger.debug(f"[QD] No clear momentum — skipping cycle")
+        logger.debug("[QD] No clear M1 momentum — skipping cycle")
+        return False
+
+    if direction != trend:
+        logger.debug(f"[QD] M1 momentum ({direction}) against M5 trend ({trend}) — skipping")
         return False
 
     # Calculate fixed pip TP/SL prices
@@ -110,17 +121,15 @@ def run_quick_dump_cycle() -> bool:
     tp = price + tp_off if direction == "BUY" else price - tp_off
     sl = price - sl_off if direction == "BUY" else price + sl_off
 
-    # Round to symbol precision
     digits = info.get("digits", 2)
     tp = round(tp, digits)
     sl = round(sl, digits)
-
     vol = info.get("volume_min", 0.01)
 
     logger.info(
         f"[QD] Opening {QUICK_DUMP_POSITIONS}× {vol} lot {sym} {direction} "
         f"@ {price:.{digits}f}  TP={tp:.{digits}f}  SL={sl:.{digits}f}  "
-        f"spread={spread_pips:.1f}pips"
+        f"(M5 trend={trend}  spread={spread_pips:.1f}pips)"
     )
 
     opened = 0

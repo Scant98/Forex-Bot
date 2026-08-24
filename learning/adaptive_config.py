@@ -25,13 +25,15 @@ from learning.regime_detector import (
 
 CONFIG_PATH = Path(__file__).parent.parent / "data" / "adaptive_config.json"
 
-# Win rate thresholds for auto-adjusting CONFLUENCE_MIN
+# Win rate thresholds for auto-adjusting CONFLUENCE_MIN.
+# Capped at +1: a low win rate makes the bar stricter but must never be able
+# to push it out of reach entirely — a fully unreachable bar means no trades
+# ever close, so the win rate can never recover (permanent deadlock).
 _WR_THRESHOLDS = [
     (0.60, 0),   # win rate ≥ 60% → no change
     (0.50, 0),   # win rate ≥ 50% → no change
     (0.45, 1),   # win rate ≥ 45% → +1
-    (0.40, 2),   # win rate ≥ 40% → +2
-    (0.00, 3),   # win rate < 40%  → +3 (something is very wrong)
+    (0.00, 1),   # win rate < 45%  → +1 (capped — see note above)
 ]
 
 # Consecutive loss thresholds for position size reduction
@@ -60,12 +62,6 @@ class AdaptiveConfig:
         regime_delta = REGIME_CONFLUENCE_DELTA.get(regime, 0)
         wr_delta     = next(d for wr, d in _WR_THRESHOLDS if overall_win_rate >= wr)
         return BASE_CONFLUENCE_MIN + regime_delta + wr_delta
-
-    def get_scalping_confluence_min(self, overall_win_rate: float) -> float:
-        """Dynamic scalping CONFLUENCE_MIN = SCALPING base + same win-rate delta as normal mode."""
-        from config.settings import SCALPING_CONFLUENCE_MIN
-        wr_delta = next(d for wr, d in _WR_THRESHOLDS if overall_win_rate >= wr)
-        return float(SCALPING_CONFLUENCE_MIN + wr_delta)
 
     def get_size_multiplier(self, regime: str, consecutive_losses: int) -> float:
         """Position size multiplier based on regime and loss streak."""

@@ -32,7 +32,7 @@ def write_live_state(
             if remaining > 0:
                 cooldown_remaining[sym] = int(remaining)
 
-    from config.settings import DAILY_PROFIT_TARGET_PCT, MAX_DAILY_LOSS_PCT
+    from config.settings import DAILY_PROFIT_TARGET_USD, MAX_DAILY_LOSS_USD
     state = {
         "updated_at":               datetime.now(timezone.utc).isoformat(),
         "account":                  account,
@@ -46,8 +46,8 @@ def write_live_state(
         "mode":                     mode,
         "bot_running":              True,
         "symbol_cooldowns":         cooldown_remaining,
-        "daily_profit_target_pct":  DAILY_PROFIT_TARGET_PCT,
-        "daily_loss_limit_pct":     MAX_DAILY_LOSS_PCT,
+        "daily_profit_target_usd":  DAILY_PROFIT_TARGET_USD,
+        "daily_loss_limit_usd":     MAX_DAILY_LOSS_USD,
     }
     STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
     tmp = STATE_PATH.with_suffix(".tmp")

@@ -36,6 +36,13 @@ def resolve_trade(
     Walk forward bar by bar. On each bar check if high/low triggered SL or TP.
     Bearish wicks are checked against SL first (conservative).
     """
+    if future_df.empty:
+        # No bars yet after entry (e.g. entry happened on the final bar of
+        # the walk) — nothing to resolve against. Leave the trade open;
+        # the caller's end-of-data handling marks it TIMEOUT using whatever
+        # bars eventually arrive, or as-is if none ever do.
+        return trade
+
     point  = symbol_info.get("point", 0.0001)
     digits = symbol_info.get("digits", 5)
     pip_f  = 10 if digits in (4, 5) else 1

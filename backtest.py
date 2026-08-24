@@ -34,14 +34,20 @@ from backtesting.backtest_engine import run_backtest
 
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Forex Bot Backtester")
-    p.add_argument("--symbol",  nargs="+", required=True,  help="Symbol(s) to backtest e.g. EURUSD GBPUSD")
+    p.add_argument("--symbol",  nargs="+", required=True,  help="Symbol(s) to backtest e.g. EURUSD.ecn GBPUSD.ecn")
     p.add_argument("--from",    dest="date_from", default=None, help="Start date YYYY-MM-DD")
     p.add_argument("--to",      dest="date_to",   default=None, help="End date   YYYY-MM-DD")
     p.add_argument("--months",  type=int, default=6,            help="Months of history (ignored if --from/--to set)")
+    p.add_argument("--years",   type=int, default=None,         help="Years of history (shortcut for --months, ignored if --from/--to set)")
     p.add_argument("--balance", type=float, default=10_000.0,   help="Starting balance in USD")
     p.add_argument("--digits",  type=int, default=5,            help="Price digits (5=majors, 3=JPY, 2=Gold)")
     p.add_argument("--output",  default="results",              help="Directory to save CSV output")
     p.add_argument("--show",    action="store_true",            help="Open the equity chart after the run")
+    p.add_argument("--source",  choices=["mt5", "cache"], default="cache",
+                    help="Data source: 'cache' reads data/historical/raw/ (from history_downloader.py) "
+                         "falling back to live MT5 per-symbol/timeframe if not cached; 'mt5' always pulls live")
+    p.add_argument("--use-baselines", action="store_true",
+                    help="Enable USE_HISTORICAL_BASELINES for this run (see backtesting/build_baselines.py)")
     return p.parse_args()
 
 
@@ -52,6 +58,8 @@ def main() -> None:
 
     if args.date_from:
         date_from = datetime.strptime(args.date_from, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    elif args.years:
+        date_from = now - timedelta(days=args.years * 365)
     else:
         date_from = now - timedelta(days=args.months * 30)
 
@@ -76,6 +84,8 @@ def main() -> None:
                     output_dir=args.output,
                     digits=args.digits,
                     show=args.show,
+                    prefer_cache=(args.source == "cache"),
+                    use_baselines=args.use_baselines,
                 )
                 all_metrics[symbol] = metrics
             except Exception as e:

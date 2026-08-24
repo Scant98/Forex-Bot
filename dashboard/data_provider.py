@@ -11,9 +11,14 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-BASE  = Path(__file__).parent.parent / "data"
-STATE = BASE / "live_state.json"
-ACFG  = BASE / "adaptive_config.json"
+BASE       = Path(__file__).parent.parent / "data"
+STATE      = BASE / "live_state.json"
+ACFG       = BASE / "adaptive_config.json"
+MODE_FILE  = BASE / "trading_mode.json"
+
+
+def _get_current_mode() -> str:
+    return "auto"
 
 SIGNAL_LABELS = {
     "market_structure": "Market Structure",
@@ -64,8 +69,9 @@ def _journal_data() -> dict:
     conn.row_factory = sqlite3.Row
 
     account = _current_account_login()
-    # Filter by account when known; fall back to unfiltered only if account is 0
-    acct_filter = "AND (account = ? OR account IS NULL)" if account else ""
+    # Filter by account when known; fall back to unfiltered only if account is 0.
+    # Deliberately excludes NULL — those are demo_bot.py seed rows, never real trades.
+    acct_filter = "AND account = ?" if account else ""
     acct_params = (account,) if account else ()
 
     # Recent trades
@@ -238,7 +244,7 @@ def get_report_data(period: str = "daily") -> dict:
     conn.row_factory = sqlite3.Row
 
     account = _current_account_login()
-    acct_filter = "AND (account = ? OR account IS NULL)" if account else ""
+    acct_filter = "AND account = ?" if account else ""
     acct_params = (account,) if account else ()
 
     # Use exit_time (when the trade actually closed) for period filtering.
@@ -386,12 +392,12 @@ def get_dashboard_data() -> dict:
             "labels": [w[0] for w in weights_sorted],
             "values": [w[1] for w in weights_sorted],
         },
-        "mode":                     live.get("mode", "normal"),
+        "mode":                     _get_current_mode(),
         "lessons":                  acfg.get("recent_lessons", [])[:6],
         "session_perf":             journal.get("session_perf", {}),
         "symbol_perf":              journal.get("symbol_perf", {}),
         "symbol_cooldowns":         live.get("symbol_cooldowns", {}),
         "daily_pnl":                daily_pnl,
-        "daily_profit_target_pct":  live.get("daily_profit_target_pct", 3.0),
-        "daily_loss_limit_pct":     live.get("daily_loss_limit_pct", 3.0),
+        "daily_profit_target_usd":  live.get("daily_profit_target_usd", 50.0),
+        "daily_loss_limit_usd":     live.get("daily_loss_limit_usd", 10.0),
     }

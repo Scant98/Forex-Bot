@@ -7,13 +7,12 @@ from config.settings import BOT_MAGIC
 
 
 def execute_trade(
-    symbol:        str,
-    direction:     str,
-    confluence:    dict,
-    adaptive_cfg   = None,   # learning.adaptive_config.AdaptiveConfig | None
-    regime:        str = "normal",
-    size_mult:     float = 1.0,
-    scalping_mode: bool = False,
+    symbol:      str,
+    direction:   str,
+    confluence:  dict,
+    adaptive_cfg = None,
+    regime:      str = "normal",
+    size_mult:   float = 1.0,
 ) -> dict | None:
     """
     Validates RR, calculates position size, places order, records to journal.
@@ -39,7 +38,6 @@ def execute_trade(
         breaker_hit=confluence.get("breaker_hit"),
         ote=confluence.get("ote"),
         mtf_atr=confluence.get("mtf_atr"),
-        scalping_mode=scalping_mode,
     )
 
     if not validate_rr(price, sl, tp, direction):
@@ -49,7 +47,6 @@ def execute_trade(
     sl_pips = pips(abs(price - sl), sym_info)
     volume  = calculate_lot_size(acc_info["balance"], sym_info, sl_pips)
 
-    # Apply adaptive size multiplier (regime + loss streak)
     volume = round(max(sym_info.get("volume_min", 0.01), volume * size_mult), 2)
 
     result = place_order(
@@ -65,7 +62,6 @@ def execute_trade(
     if result.get("success"):
         notify_trade_open(symbol, direction, price, sl, tp, confluence["score"])
 
-        # Record to learning journal
         ticket = result.get("ticket")
         if ticket:
             try:

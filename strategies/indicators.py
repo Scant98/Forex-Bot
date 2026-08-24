@@ -73,14 +73,37 @@ def check_ema_ribbon(df: pd.DataFrame, direction: str) -> bool:
             last["ema_scalp_fast"] < prev["ema_scalp_fast"])
 
 
-def check_volume_spike(df: pd.DataFrame, multiplier: float = 1.5) -> bool:
-    """Last candle volume > multiplier × 20-bar average — institutional participation."""
+def check_volume_spike(
+    df: pd.DataFrame,
+    multiplier: float = 1.5,
+    symbol: str | None = None,
+    timeframe: str | None = None,
+) -> bool:
+    """Last candle volume > multiplier × 20-bar average — institutional participation.
+
+    When USE_HISTORICAL_BASELINES is on and a long-run baseline exists for
+    this symbol/timeframe/hour, also fires on a strong z-score vs. the 5yr
+    baseline (see learning/historical_baselines.py). This is additive-only —
+    it can make the signal fire in more cases, never suppress the existing
+    in-window check.
+    """
     if len(df) < 22:
         return False
     avg_vol = df["volume"].iloc[-22:-2].mean()
     if avg_vol == 0:
         return False
-    return df["volume"].iloc[-1] > avg_vol * multiplier
+    local_spike = df["volume"].iloc[-1] > avg_vol * multiplier
+
+    from config.settings import USE_HISTORICAL_BASELINES
+    if not USE_HISTORICAL_BASELINES or symbol is None or timeframe is None:
+        return local_spike
+
+    from learning.historical_baselines import get_volume_zscore
+    hour = df.index[-1].hour
+    z = get_volume_zscore(symbol, timeframe, hour, df["volume"].iloc[-1])
+    if z is None:
+        return local_spike
+    return local_spike or z > 2.0
 
 
 def add_indicators(df: pd.DataFrame) -> pd.DataFrame:

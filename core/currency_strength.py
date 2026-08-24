@@ -28,8 +28,8 @@ _PAIR_CURRENCIES = {
     "USDCAD": ("USD", "CAD"),
     "NZDUSD": ("NZD", "USD"),
     "USDCHF": ("USD", "CHF"),
-    "GBPJPY":    ("GBP", "JPY"),
-    "GBPJPY.ecn": ("GBP", "JPY"),
+    "GBPJPY":   ("GBP", "JPY"),
+    "GBPJPY.m": ("GBP", "JPY"),
     # XAUUSD, XAGUSD excluded — commodities, not currencies
 }
 

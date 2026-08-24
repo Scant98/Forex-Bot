@@ -1,5 +1,5 @@
 """
-Confluence engine — scores a potential trade setup from 0 to ~20.
+Confluence engine — scores a potential trade setup from 0 to ~25.
 Trade fires only when score >= effective CONFLUENCE_MIN (adaptive).
 
 Signal groups:
@@ -11,6 +11,11 @@ Signal groups:
   ⑥ ICT entry   — OTE / Premium-Discount zone              (max 1)
   ⑦ Pattern     — Candle pattern at key level              (max 1)
   ⑧ Macro       — Currency strength, News sentiment        (max 3)
+  ⑨ Directional — VWAP, EMA ribbon, Volume spike           (max 5)
+
+Structural veto: a setup must have at least one zone/structure signal OR a
+liquidity sweep confirmed by VWAP / EMA ribbon alignment. Pure momentum
+entries have statistically poor edge at H4/H1/M15 — this gate removes them.
 
 When an AdaptiveConfig is passed, each signal's base score is multiplied by
   journal_weight × regime_weight before accumulation.
@@ -19,7 +24,7 @@ The effective CONFLUENCE_MIN is also dynamic (regime + win-rate adjusted).
 import pandas as pd
 from utils.logger import logger
 from config.settings import (
-    CONFLUENCE_MIN, SYMBOL_CONFLUENCE_MIN,
+    CONFLUENCE_MIN, SYMBOL_CONFLUENCE_MIN, LTF,
     SCORE_MARKET_STRUCTURE, SCORE_ORDER_BLOCK, SCORE_FVG,
     SCORE_LIQUIDITY_SWEEP, SCORE_RSI, SCORE_MA_TREND, SCORE_BREAKOUT,
     SCORE_OTE, SCORE_PATTERN, SCORE_DIVERGENCE,
@@ -49,24 +54,22 @@ def score_setup(
     mtf_df:       pd.DataFrame,
     ltf_df:       pd.DataFrame,
     symbol_info:  dict,
-    news_state    = None,             # news.filter.NewsState | None
+    news_state    = None,
     currency_strength: dict | None = None,
-    adaptive_cfg  = None,             # learning.adaptive_config.AdaptiveConfig | None
+    adaptive_cfg  = None,
     regime:       str = "normal",
-    min_override: float | None = None,  # force a specific confluence threshold
-    scalping_mode: bool = False,
+    min_override: float | None = None,
 ) -> dict:
     """
     Evaluate all confluence factors and return a scoring dict.
     direction: 'BUY' or 'SELL'
     """
-    score        = 0.0   # float so weighted partial scores accumulate correctly
-    reasons      = []
+    score         = 0.0
+    reasons       = []
     signals_fired: dict[str, int] = {}
     current_price = ltf_df["close"].iloc[-1]
 
     def _add(signal: str, base: float, reason: str) -> None:
-        """Apply adaptive weighting and accumulate score."""
         nonlocal score
         effective = (
             adaptive_cfg.get_effective_score(signal, base, regime)
@@ -126,24 +129,24 @@ def score_setup(
     if detect_liquidity_sweep(ltf_df, ltf_pools, direction):
         _add("liquidity_sweep", SCORE_LIQUIDITY_SWEEP, "Liquidity sweep")
 
-    # ══ GROUP ④  MOMENTUM ════════════════════════════════════════════════════
+    # ══ GROUP ⑨  DIRECTIONAL FILTERS (always scored) ═════════════════════════
+    # VWAP and EMA ribbon confirm the trade direction on the entry timeframe.
+    # These replace the old scalping-only gate — they're equally valuable at H4/H1/M15.
 
     ltf_ind = add_indicators(ltf_df)
     mtf_ind = add_indicators(mtf_df)
 
-    # ══ GROUP ⑨  SCALPING SIGNALS (VWAP · EMA RIBBON · VOLUME) ══════════════
-    # Only scored in scalping mode; these three signals replace the loose
-    # momentum cluster that was enabling "sweep-only" low-quality entries.
-    if scalping_mode:
-        if check_vwap(mtf_ind, direction):
-            side = "above" if direction == "BUY" else "below"
-            _add("vwap", SCORE_VWAP, f"Price {side} VWAP")
+    if check_vwap(mtf_ind, direction):
+        side = "above" if direction == "BUY" else "below"
+        _add("vwap", SCORE_VWAP, f"Price {side} VWAP")
 
-        if check_ema_ribbon(mtf_ind, direction):
-            _add("ema_ribbon", SCORE_EMA_RIBBON, f"EMA{9}/{21} ribbon {direction.lower()}")
+    if check_ema_ribbon(mtf_ind, direction):
+        _add("ema_ribbon", SCORE_EMA_RIBBON, f"EMA9/21 ribbon {direction.lower()}")
 
-        if check_volume_spike(ltf_ind):
-            _add("volume_spike", SCORE_VOLUME_SPIKE, "Volume spike on entry")
+    if check_volume_spike(ltf_ind, symbol=symbol, timeframe=LTF):
+        _add("volume_spike", SCORE_VOLUME_SPIKE, "Volume spike on entry")
+
+    # ══ GROUP ④  MOMENTUM ════════════════════════════════════════════════════
 
     if check_rsi(ltf_ind, direction):
         _add("rsi", SCORE_RSI, f"RSI={ltf_ind['rsi'].iloc[-1]:.1f}")
@@ -212,15 +215,13 @@ def score_setup(
 
     passes = score >= eff_min
 
-    # ── Scalping structural veto ───────────────────────────────────────────────
-    # In scalping mode a trade must have at least one structural or SMC-zone
-    # signal. Pure momentum (sweep + RSI + ADX only) has statistically poor
-    # edge on M1 — the learner has confirmed this repeatedly with FALSE_SWEEP.
-    if scalping_mode and passes:
+    # ── Structural veto ────────────────────────────────────────────────────────
+    # Require at least one zone/structure signal OR a confirmed liquidity sweep
+    # (sweep + VWAP or EMA ribbon alignment).  Pure momentum-only setups have
+    # statistically poor edge regardless of timeframe.
+    if passes:
         zone_signals = {"market_structure", "mtf_bos", "order_block", "breaker", "fvg"}
         has_zone = any(s in signals_fired for s in zone_signals)
-        # Sweep + directional filter (VWAP or EMA ribbon) = confirmed structural entry.
-        # Pure sweep without directional confirmation is still vetoed (FALSE_SWEEP pattern).
         has_confirmed_sweep = (
             "liquidity_sweep" in signals_fired and
             ("vwap" in signals_fired or "ema_ribbon" in signals_fired)
@@ -228,16 +229,15 @@ def score_setup(
         if not has_zone and not has_confirmed_sweep:
             passes = False
             logger.debug(
-                f"[{symbol} {direction}] Scalp veto: score={score:.1f} but no "
+                f"[{symbol} {direction}] Veto: score={score:.1f} but no "
                 f"structure/zone signal and no confirmed sweep — momentum-only skipped"
             )
 
     atr     = ltf_ind["atr"].iloc[-1]
     mtf_atr = mtf_ind["atr"].iloc[-1]
 
-    mode_tag = " [SCALP]" if scalping_mode else ""
     logger.info(
-        f"Confluence [{symbol} {direction}]{mode_tag} score={score:.1f}/{eff_min:.0f} "
+        f"Confluence [{symbol} {direction}] score={score:.1f}/{eff_min:.0f} "
         f"{'✓ PASS' if passes else '✗ fail'} regime={regime} | {' | '.join(reasons)}"
     )
 
@@ -278,27 +278,24 @@ def determine_sl_tp(
     breaker_hit:   dict | None = None,
     ote:           dict | None = None,
     mtf_atr:       float | None = None,
-    scalping_mode: bool = False,
 ) -> tuple[float, float]:
     """
-    SL: OB/Breaker/FVG edge (+ small buffer) or ATR fallback.
-    TP: Session-aware ATR multiplier — wider during London-NY overlap, tighter during Asian.
-    Scalping SL is tighter (0.5× ATR buffer vs 1.5× in normal) because entries are
-    at confirmed zones.
+    SL: placed just outside the nearest zone edge (OB / Breaker / FVG) + 0.3 ATR buffer.
+        Falls back to 1.5 ATR from entry when no zone is present.
+    TP: session-aware ATR multiplier (4× overlap, 3× standard, 2.5× Asian).
+        Extended to the equilibrium level when OTE is present.
     """
-    zone     = ob_hit or breaker_hit or fvg_hit
-    tp_atr   = (mtf_atr if mtf_atr and scalping_mode else atr)
-    sl_mult  = 0.5 if scalping_mode else 1.5
-    sl_buf   = 0.2 if scalping_mode else 0.3
-    tp_mult  = _session_tp_multiplier()
+    zone    = ob_hit or breaker_hit or fvg_hit
+    tp_atr  = mtf_atr if mtf_atr else atr
+    tp_mult = _session_tp_multiplier()
 
     if direction == "BUY":
-        sl = (zone["bottom"] - atr * sl_buf) if zone else (current_price - atr * sl_mult)
+        sl = (zone["bottom"] - atr * 0.3) if zone else (current_price - atr * 1.5)
         tp = current_price + tp_atr * tp_mult
         if ote and ote.get("equilibrium") and ote["equilibrium"] > current_price + atr:
             tp = max(tp, ote["equilibrium"])
     else:
-        sl = (zone["top"] + atr * sl_buf) if zone else (current_price + atr * sl_mult)
+        sl = (zone["top"] + atr * 0.3) if zone else (current_price + atr * 1.5)
         tp = current_price - tp_atr * tp_mult
         if ote and ote.get("equilibrium") and ote["equilibrium"] < current_price - atr:
             tp = min(tp, ote["equilibrium"])

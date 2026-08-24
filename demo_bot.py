@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """
 Demo bot — simulates the trading bot without an MT5 connection.
-Writes realistic fake data to data/live_state.json every 15 seconds
-so the dashboard can be tested on Linux.
-
-Run alongside the dashboard:
-  Terminal 1:  python3 demo_bot.py
-  Terminal 2:  python3 run_dashboard.py
-  Browser:     http://localhost:8080
+Writes realistic fake data to data/demo_live_state.json every 15 seconds.
+Uses demo_* files exclusively (demo_live_state.json, demo_trade_journal.db,
+demo_adaptive_config.json) so it never mixes fake trades into the real
+bot's data/live_state.json or data/trade_journal.db.
 """
 import json
 import math
@@ -20,9 +17,9 @@ from pathlib import Path
 
 DATA = Path("data")
 DATA.mkdir(exist_ok=True)
-STATE  = DATA / "live_state.json"
-DB     = DATA / "trade_journal.db"
-ACFG   = DATA / "adaptive_config.json"
+STATE  = DATA / "demo_live_state.json"
+DB     = DATA / "demo_trade_journal.db"
+ACFG   = DATA / "demo_adaptive_config.json"
 
 SYMBOLS = ["EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "XAUUSD"]
 SESSIONS = ["London", "NY / Overlap", "Asian"]
@@ -265,9 +262,8 @@ def make_state():
 # ── Main ──────────────────────────────────────────────────────────────────────
 def main():
     print("\n  Forex Bot — DEMO MODE (no MT5 required)")
-    print("  Writing live state every 15 s → data/live_state.json")
-    print("  Start the dashboard:  python3 run_dashboard.py")
-    print("  Then open:            http://localhost:8080")
+    print(f"  Writing live state every 15 s → {STATE}")
+    print("  Note: writes to demo_* files only — does not touch the real bot's data.")
     print("  Press Ctrl+C to stop.\n")
 
     init_db()

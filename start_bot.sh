@@ -18,11 +18,12 @@ export WINEDEBUG=-all
 export DISPLAY=${DISPLAY:-:0}
 export PYTHONIOENCODING=utf-8
 
-BOT_DIR="Z:\\home\\$(whoami)\\forex_bot"
+UNIX_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BOT_DIR="Z:$(echo "$UNIX_DIR" | sed 's/\//\\/g')"
 
 echo ""
 echo "  Starting Forex Bot (Wine Python)..."
-echo "  Logs: tail -f ~/forex_bot/logs/bot_$(date +%Y-%m-%d).log"
+echo "  Logs: tail -f ~/Projects/forex_bot/logs/bot_$(date +%Y-%m-%d).log"
 echo "  Press Ctrl+C to stop."
 echo ""
 

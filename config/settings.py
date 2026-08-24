@@ -8,11 +8,10 @@ MT5_LOGIN = int(os.getenv("MT5_LOGIN", 0))
 MT5_PASSWORD = os.getenv("MT5_PASSWORD", "")
 MT5_SERVER = os.getenv("MT5_SERVER", "")
 
-# Trading pairs and timeframes
-# JustMarkets uses .ecn suffix — update this if you switch brokers
-SYMBOLS = ["EURUSD.ecn", "GBPUSD.ecn", "USDJPY.ecn", "AUDUSD.ecn", "USDCAD.ecn", "XAUUSD.ecn", "BTCUSD.ecn", "GBPJPY.ecn", "XAGUSD.ecn"]
+# Trading pairs
+SYMBOLS = ["EURUSD.m", "GBPUSD.m", "USDJPY.m", "AUDUSD.m", "USDCAD.m", "XAUUSD.m", "BTCUSD.m", "GBPJPY.m", "XAGUSD.m"]
 
-# Timeframe constants (MT5 values set in connector)
+# Timeframe constants
 TIMEFRAME_M1  = "M1"
 TIMEFRAME_M5  = "M5"
 TIMEFRAME_M15 = "M15"
@@ -20,7 +19,10 @@ TIMEFRAME_H1  = "H1"
 TIMEFRAME_H4  = "H4"
 TIMEFRAME_D1  = "D1"
 
-# HTF for bias / structure, LTF for entry
+# ── Single unified timeframe stack ───────────────────────────────────────────
+# HTF = structural bias (H4 BOS/CHoCH, daily range context)
+# MTF = zone identification (H1 order blocks, FVGs, currency strength)
+# LTF = entry precision  (M15 OTE, candle patterns, VWAP, EMA ribbon)
 HTF = TIMEFRAME_H4
 MTF = TIMEFRAME_H1
 LTF = TIMEFRAME_M15
@@ -35,136 +37,126 @@ LOOKBACK = {
     TIMEFRAME_D1:  100,
 }
 
-# --- Risk Management ---
-RISK_PERCENT         = float(os.getenv("RISK_PERCENT", 1.0))
-MAX_DAILY_LOSS_PCT   = float(os.getenv("MAX_DAILY_LOSS_PERCENT", 3.0))
-MAX_OPEN_TRADES      = int(os.getenv("MAX_OPEN_TRADES", 5))
-MIN_RR_RATIO         = 1.5   # Minimum reward:risk required to take a trade
-BOT_MAGIC            = int(os.getenv("BOT_MAGIC_NUMBER", 20260615))
+# ── Risk management ───────────────────────────────────────────────────────────
+RISK_PERCENT       = float(os.getenv("RISK_PERCENT", 1.0))
+MAX_DAILY_LOSS_USD = float(os.getenv("MAX_DAILY_LOSS_USD", 10.0))
+MAX_OPEN_TRADES    = int(os.getenv("MAX_OPEN_TRADES", len(SYMBOLS)))  # allow concurrent entries across all pairs
+MAX_PER_SYMBOL     = 1       # one trade per symbol at a time — clean risk management
+MIN_RR_RATIO       = 1.5     # minimum reward:risk to place a trade
+BOT_MAGIC          = int(os.getenv("BOT_MAGIC_NUMBER", 20260615))
 
-# --- Scalping Mode ---
-SCALPING_HTF            = TIMEFRAME_M15   # structure / trend bias
-SCALPING_MTF            = TIMEFRAME_M5    # SMC zones + EMA ribbon
-SCALPING_LTF            = TIMEFRAME_M1    # entry timing (OTE / FVG / pattern)
-SCALPING_CONFLUENCE_MIN = 5               # raised from 3 — sweeps alone can't pass
-SCALPING_CYCLE_MINUTES  = 1              # analyse every 1 minute
-SCALPING_RR_MIN         = 1.5            # raised from 1.0 — need room above spread
-SCALPING_MAX_OPEN_TRADES = 10            # reduced from 20
-SCALPING_MAX_PER_SYMBOL  = 2            # reduced from 3 — stop stacking into losers
+# ── Auto-mode cycle & session ─────────────────────────────────────────────────
+# The bot runs a single continuous loop and trades all symbols across all
+# sessions (Sydney/Tokyo/London/NY) — no UTC-hour gate. Weekend/holiday
+# closures and thin-liquidity hours are handled by is_market_open() and the
+# spread-ratio filter in main.py, not a calendar restriction.
+CYCLE_MINUTES          = 3    # analysis cycle (minutes) — timely without burning API calls
+SESSION_START_UTC      = 7    # London EU open — used only for the dashboard's session label now
+SESSION_END_UTC        = 22   # NY session close — used only for the dashboard's session label now
 
-# Scalping quality gates
-SCALPING_MAX_SPREAD_RATIO = 0.20         # skip if spread > 20% of ATR (too expensive)
-SCALPING_SESSION_START_UTC = 7           # only scalp from 07:00 UTC (EU open)
-SCALPING_SESSION_END_UTC   = 22          # until 22:00 UTC (covers EU + US sessions)
-SCALPING_SYMBOL_COOLDOWN_LOSSES = 2      # consecutive SLs on same symbol → 30 min pause
-SCALPING_TIMEOUT_HOURS          = 4      # auto-close scalping positions open longer than this
-DAILY_PROFIT_TARGET_PCT         = 3.0    # stop new trades once daily profit ≥ this % of balance
+# ── Position management ───────────────────────────────────────────────────────
+# Trail-style management: protect gains early, let runners run.
+BREAKEVEN_R          = 0.5   # move SL to breakeven when price has moved +0.5R
+TRAIL_START_R        = 0.8   # begin trailing once price moves +0.8R
+TRAIL_STEP_R         = 0.3   # trail SL this many R behind current price
+PARTIAL_CLOSE_RATIO  = 0.5   # close this fraction of position at 1R profit
+POSITION_TIMEOUT_HOURS = 6   # force-close stale positions open longer than this
 
-# Partial take-profit: close this fraction of the position at 1R profit
-PARTIAL_CLOSE_RATIO = 0.5
+# ── Entry quality gates ───────────────────────────────────────────────────────
+MAX_SPREAD_RATIO            = 0.20   # skip if spread > 20% of ATR (cost too high)
+SYMBOL_COOLDOWN_LOSSES      = 3      # consecutive SLs on same symbol → 30-min pause
+DAILY_PROFIT_TARGET_USD     = 50.0   # stop new trades when daily closed profit ≥ this fixed amount
 
-# ── Trail (protected scalping) mode ─────────────────────────────────────────
-# Same entry signals as scalping but SL trails much earlier to protect gains.
-TRAIL_BREAKEVEN_R  = 0.5    # move SL to breakeven at 0.5R profit (scalping uses 1.0R)
-TRAIL_START_R      = 0.3    # begin trailing SL at 0.3R profit
-TRAIL_STEP_R       = 0.25   # trail SL this many R-multiples behind price
+# ── Confluence scoring ────────────────────────────────────────────────────────
+# Max achievable score ~25.  Trade fires when total >= CONFLUENCE_MIN (adaptive).
+CONFLUENCE_MIN = 7   # selective threshold — confirmed by adaptive learner
 
-# ── Quick Dump mode (Gold flash scalping) ────────────────────────────────────
-# Opens a batch of micro-lot XAUUSD positions on M1 momentum.
-# Fixed TP/SL in pips; closes and immediately reopens on next signal.
-QUICK_DUMP_SYMBOL        = "XAUUSD.ecn"
-QUICK_DUMP_TP_PIPS       = 15       # take-profit distance in pips
-QUICK_DUMP_SL_PIPS       = 10       # stop-loss distance in pips
-QUICK_DUMP_POSITIONS     = 3        # how many simultaneous micro-lot orders per batch
-QUICK_DUMP_CYCLE_SECS    = 30       # analysis cycle in seconds
-QUICK_DUMP_MAX_SPREAD_PIPS = 4      # skip batch if spread exceeds this (too expensive)
-QUICK_DUMP_MOMENTUM_BARS   = 5      # candles used for direction detection
-QUICK_DUMP_MOMENTUM_MIN    = 4      # minimum same-direction candles required out of 5
+# ── Historical baseline integration (see backtesting/build_baselines.py) ─────
+# When True, check_volume_spike() and detect_regime() blend in long-run (5yr)
+# statistical baselines from data/historical/baselines.json, additively — they
+# never replace the existing in-window logic, only add volume-spike detections
+# or raise (never lower) the volatility threshold. Falls back to current
+# behavior automatically if the baseline file is missing or has no entry for
+# a given symbol. Must be validated via backtest --use-baselines A/B before
+# enabling live — see backtest.py.
+USE_HISTORICAL_BASELINES = os.getenv("USE_HISTORICAL_BASELINES", "false").lower() == "true"
 
-# Scalping EMA ribbon (M5 confirmation)
-EMA_SCALP_FAST = 9
-EMA_SCALP_SLOW = 21
+# Per-symbol overrides — bypasses the adaptive min for that symbol only
+SYMBOL_CONFLUENCE_MIN: dict[str, int] = {
+    "BTCUSD.m": 4,
+    "BTCUSD":   4,
+}
 
-# --- Strategy Thresholds ---
+# ── Signal scores ─────────────────────────────────────────────────────────────
+# Group ①: Structure    (max 3)
+SCORE_MARKET_STRUCTURE  = 2
+# Group ②: SMC zones    (max 5)
+SCORE_ORDER_BLOCK       = 2
+SCORE_FVG               = 1
+SCORE_BREAKER           = 2
+# Group ③: Liquidity    (max 2)
+SCORE_LIQUIDITY_SWEEP   = 2
+# Group ④: Momentum     (max 4)
+SCORE_RSI               = 1
+SCORE_MA_TREND          = 1
+SCORE_BREAKOUT          = 1
+SCORE_DIVERGENCE        = 1
+# Group ⑤: Trend tools  (max 2)
+SCORE_ADX               = 1
+SCORE_SUPERTREND        = 1
+# Group ⑥: ICT entry    (max 1)
+SCORE_OTE               = 1
+# Group ⑦: Pattern      (max 1)
+SCORE_PATTERN           = 1
+# Group ⑧: Macro        (max 3)
+SCORE_CURRENCY_STR      = 1
+SCORE_NEWS_SENTIMENT    = 2
+# Group ⑨: Directional filters — always scored (previously scalping-only)
+SCORE_VWAP              = 2   # price on correct side of daily VWAP
+SCORE_EMA_RIBBON        = 2   # 9/21 EMA ribbon aligned with direction on MTF
+SCORE_VOLUME_SPIKE      = 1   # entry candle volume > 1.5× 20-bar average
+
+# ── ICT / Fibonacci ───────────────────────────────────────────────────────────
+OTE_FIBO_LOW    = 0.62
+OTE_FIBO_HIGH   = 0.786
+EQUILIBRIUM     = 0.5
+
+# ── Indicators ───────────────────────────────────────────────────────────────
 RSI_PERIOD      = 14
 RSI_OVERSOLD    = 30
 RSI_OVERBOUGHT  = 70
 MA_FAST         = 20
 MA_SLOW         = 50
 MA_TREND        = 200
-BREAKOUT_PERIOD = 20    # bars for high/low breakout detection
+BREAKOUT_PERIOD = 20
+EMA_SCALP_FAST  = 9
+EMA_SCALP_SLOW  = 21
 
-# --- Liquidity / SMC Settings ---
-OB_LOOKBACK         = 50    # bars to look back for order blocks
-FVG_MIN_SIZE_PIPS   = 3.0   # minimum FVG size in pips to be considered
-SWING_LOOKBACK      = 5     # bars each side to define a swing high/low
-LIQUIDITY_BUFFER    = 0.0002  # price buffer above/below liquidity levels
-
-# --- Confluence Scoring ---
-# Max achievable score ~20. Trade fires when total >= CONFLUENCE_MIN.
-CONFLUENCE_MIN = 7  # raised from 5 — more selective with more signals available
-
-# Per-symbol overrides — bypasses the adaptive min for that symbol only
-SYMBOL_CONFLUENCE_MIN: dict[str, int] = {
-    "BTCUSD.ecn": 4,
-    "BTCUSD":     4,
-}
-
-# Original signals (max 10)
-SCORE_MARKET_STRUCTURE  = 2   # BOS or CHoCH in direction
-SCORE_ORDER_BLOCK       = 2   # price at order block
-SCORE_FVG               = 1   # fair value gap present
-SCORE_LIQUIDITY_SWEEP   = 2   # recent liquidity grab
-SCORE_RSI               = 1   # RSI not extreme against direction
-SCORE_MA_TREND          = 1   # EMA stack aligned
-SCORE_BREAKOUT          = 1   # breakout of recent range
-
-# New signals (max +10)
-SCORE_OTE               = 1   # price in premium/discount zone or OTE (62-79% fib)
-SCORE_PATTERN           = 1   # engulfing / pin bar / morning-evening star at key level
-SCORE_DIVERGENCE        = 1   # RSI or MACD divergence supports direction
-SCORE_ADX               = 1   # ADX > threshold and +DI/-DI aligned
-SCORE_SUPERTREND        = 1   # Supertrend direction matches trade direction
-SCORE_BREAKER           = 2   # price at breaker block (failed OB flipped)
-SCORE_CURRENCY_STR      = 1   # base/quote currency strength aligned
-SCORE_NEWS_SENTIMENT    = 2   # news sentiment supports direction
-
-# Scalping-specific signals
-SCORE_VWAP              = 2   # price on correct side of daily VWAP
-SCORE_EMA_RIBBON        = 2   # 9/21 EMA ribbon aligned with direction on M5
-SCORE_VOLUME_SPIKE      = 1   # entry candle volume > 1.5× 20-bar average
-
-# --- ICT / Fibonacci ---
-OTE_FIBO_LOW    = 0.62    # OTE zone start (62% retracement)
-OTE_FIBO_HIGH   = 0.786   # OTE zone end   (78.6% retracement)
-EQUILIBRIUM     = 0.5     # 50% level — premium/discount boundary
-
-# --- ADX ---
+# ── ADX ──────────────────────────────────────────────────────────────────────
 ADX_PERIOD    = 14
-ADX_THRESHOLD = 25        # below this = ranging, skip ADX trend trades
+ADX_THRESHOLD = 25
 
-# --- Supertrend ---
+# ── Supertrend ────────────────────────────────────────────────────────────────
 ST_PERIOD     = 10
 ST_MULTIPLIER = 3.0
 
-# --- News ---
-NEWS_BLOCK_MINUTES    = 30   # block new trades N mins before/after high-impact event
-NEWS_CAUTION_MINUTES  = 60   # caution window for medium-impact events
-ALPHA_VANTAGE_KEY     = os.getenv("ALPHA_VANTAGE_KEY", "")
-NEWS_CACHE_SECONDS    = 900  # cache news/calendar for 15 minutes
+# ── News ─────────────────────────────────────────────────────────────────────
+NEWS_BLOCK_MINUTES   = 30
+NEWS_CAUTION_MINUTES = 60
+ALPHA_VANTAGE_KEY    = os.getenv("ALPHA_VANTAGE_KEY", "")
+NEWS_CACHE_SECONDS   = 900
 
 # Currencies relevant to each symbol (for news filtering)
 SYMBOL_CURRENCIES = {
-    "EURUSD.ecn": ["EUR", "USD"],
-    "GBPUSD.ecn": ["GBP", "USD"],
-    "USDJPY.ecn": ["USD", "JPY"],
-    "AUDUSD.ecn": ["AUD", "USD"],
-    "USDCAD.ecn": ["USD", "CAD"],
-    "XAUUSD.ecn": ["USD"],
-    "BTCUSD.ecn": ["USD"],
-    "GBPJPY.ecn": ["GBP", "JPY"],
-    "XAGUSD.ecn": ["USD"],
-    # plain names kept as fallback for other brokers
+    "EURUSD.m": ["EUR", "USD"],
+    "GBPUSD.m": ["GBP", "USD"],
+    "USDJPY.m": ["USD", "JPY"],
+    "AUDUSD.m": ["AUD", "USD"],
+    "USDCAD.m": ["USD", "CAD"],
+    "XAUUSD.m": ["USD"],
+    "BTCUSD.m": ["USD"],
+    "GBPJPY.m": ["GBP", "JPY"],
+    "XAGUSD.m": ["USD"],
     "EURUSD": ["EUR", "USD"],
     "GBPUSD": ["GBP", "USD"],
     "USDJPY": ["USD", "JPY"],
@@ -175,11 +167,16 @@ SYMBOL_CURRENCIES = {
     "XAUUSD": ["USD"],
 }
 
-# --- Telegram ---
+# ── Liquidity / SMC ───────────────────────────────────────────────────────────
+OB_LOOKBACK       = 50
+FVG_MIN_SIZE_PIPS = 3.0
+SWING_LOOKBACK    = 5
+LIQUIDITY_BUFFER  = 0.0002
+
+# ── Notifications ─────────────────────────────────────────────────────────────
 TELEGRAM_TOKEN   = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
-# --- WhatsApp (Green API) ---
 GREENAPI_URL      = os.getenv("GREENAPI_URL", "")
 GREENAPI_INSTANCE = os.getenv("GREENAPI_INSTANCE", "")
 GREENAPI_TOKEN    = os.getenv("GREENAPI_TOKEN", "")
